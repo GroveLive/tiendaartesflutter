@@ -11,25 +11,24 @@ void main() {
   runApp(
     MultiProvider(
       providers: [
-        // PocketBase base
+   
         Provider(create: (_) => PocketBaseService()),
 
-        // 🔥 AUTH SERVICE (FALTABA)
+
         ProxyProvider<PocketBaseService, AuthService>(
           update: (_, pb, __) => AuthService(pb.instance),
         ),
 
-        // Products
         ProxyProvider<PocketBaseService, ProductsService>(
           update: (_, pbService, __) => ProductsService(pbService.instance),
         ),
 
-        // Orders
+        
         ProxyProvider<PocketBaseService, OrdersService>(
           update: (_, pbService, __) => OrdersService(pbService.instance),
         ),
 
-        // Carrito
+        
         ChangeNotifierProvider(create: (_) => CartProvider()),
       ],
       child: const MyApp(),

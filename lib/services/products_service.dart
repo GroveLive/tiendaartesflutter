@@ -1,6 +1,6 @@
 import 'package:pocketbase/pocketbase.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:http/http.dart' as http;   // ← ESTE ES EL IMPORT QUE FALTABA
+import 'package:http/http.dart' as http;   
 import '../models/product.dart';
 import '../models/category.dart';
 

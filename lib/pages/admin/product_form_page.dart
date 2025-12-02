@@ -1,10 +1,9 @@
+// lib/pages/admin/product_form_page.dart → VERSIÓN DIOS: PINTURA PERSONALIZABLE + TODO FUNCIONA
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
-import 'package:pocketbase/pocketbase.dart';
-import 'package:http/http.dart' as http;
 import '../../models/product.dart';
 import '../../models/category.dart';
 import '../../services/products_service.dart';
@@ -19,14 +18,22 @@ class ProductFormPage extends StatefulWidget {
 class _ProductFormPageState extends State<ProductFormPage> {
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
-  final _priceCtrl = TextEditingController();
+ 
+
+   final _priceCtrl = TextEditingController();
   final _stockCtrl = TextEditingController();
   final _sizeCtrl = TextEditingController();
+  final _strokeWidthCtrl = TextEditingController();
 
   String? _selectedCategory;
   String _selectedType = 'pintura';
-  Color _selectedColor = Colors.blue;
-  String? _colorHex;
+  
+  // COLOR Y MODO PERSONALIZABLE
+  Color _selectedColor = Colors.deepPurple;
+  String? _colorHex; // será #FF0066 o "custom" o "custom:#FF0066"
+  bool _allowCustomColor = false; // si el cliente puede elegir
+  String? _defaultCustomColor; // color sugerido si es custom
+
   XFile? _imageFile;
   List<Category> _categories = [];
   String? _editingId;
@@ -47,11 +54,29 @@ class _ProductFormPageState extends State<ProductFormPage> {
       _priceCtrl.text = product.price.toString();
       _stockCtrl.text = product.stock.toString();
       _selectedType = product.type;
-      _selectedCategory = product.categoryName;
+      _selectedCategory = product.categoryId;
       _sizeCtrl.text = product.size ?? '';
-      if (product.colorHex != null) {
-        _colorHex = product.colorHex;
-        _selectedColor = Color(int.parse('0xFF${product.colorHex!.replaceFirst('#', '')}'));
+      if (product.strokeWidth != null) {
+        _strokeWidthCtrl.text = product.strokeWidth!.toStringAsFixed(1);
+      }
+
+      // CARGAR COLOR Y MODO PERSONALIZABLE
+      if (product.color != null) {
+        final colorValue = product.color!;
+        if (colorValue == 'custom') {
+          _allowCustomColor = true;
+        } else if (colorValue.startsWith('custom:')) {
+          _allowCustomColor = true;
+          final hex = colorValue.substring(7);
+          _defaultCustomColor = hex;
+          _selectedColor = Color(int.parse('0xFF$hex'));
+          _colorHex = colorValue;
+        } else {
+          // color fijo
+          _allowCustomColor = false;
+          _colorHex = colorValue;
+          _selectedColor = Color(int.parse('0xFF${colorValue.replaceFirst('#', '')}'));
+        }
       }
     }
   }
@@ -59,14 +84,10 @@ class _ProductFormPageState extends State<ProductFormPage> {
   Future<void> _loadCategories() async {
     final cats = await Provider.of<ProductsService>(context, listen: false).getCategories();
     setState(() => _categories = cats);
-    if (_categories.isNotEmpty && _selectedCategory == null) {
-      _selectedCategory = _categories.first.id;
-    }
   }
 
   Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: ImageSource.gallery);
+    final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (picked != null) setState(() => _imageFile = picked);
   }
 
@@ -74,15 +95,23 @@ class _ProductFormPageState extends State<ProductFormPage> {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Elige color'),
-        content: BlockPicker(
-          pickerColor: _selectedColor,
-          onColorChanged: (c) {
-            setState(() {
-              _selectedColor = c;
-              _colorHex = '#${c.value.toRadixString(16).substring(2, 8).toUpperCase()}';
-            });
-          },
+        title: const Text('Elige el color base'),
+        content: SingleChildScrollView(
+          child: BlockPicker(
+            pickerColor: _selectedColor,
+            onColorChanged: (c) {
+              setState(() {
+                _selectedColor = c;
+                final hex = '#${c.value.toRadixString(16).substring(2, 8).toUpperCase()}';
+                if (_allowCustomColor) {
+                  _colorHex = 'custom:$hex';
+                  _defaultCustomColor = hex;
+                } else {
+                  _colorHex = hex;
+                }
+              });
+            },
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK')),
@@ -94,6 +123,22 @@ class _ProductFormPageState extends State<ProductFormPage> {
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
 
+    // DETERMINAR EL VALOR FINAL DEL CAMPO color
+    String finalColorValue;
+    if (_selectedType == 'pintura') {
+      if (_allowCustomColor) {
+        if (_defaultCustomColor != null) {
+          finalColorValue = 'custom:$_defaultCustomColor';
+        } else {
+          finalColorValue = 'custom';
+        }
+      } else {
+        finalColorValue = _colorHex ?? '#000000';
+      }
+    } else {
+      finalColorValue = '';
+    }
+
     final data = {
       "name": _nameCtrl.text,
       "price": double.parse(_priceCtrl.text),
@@ -101,8 +146,11 @@ class _ProductFormPageState extends State<ProductFormPage> {
       "category": _selectedCategory ?? "",
       "type": _selectedType,
       "created_by": Provider.of<PocketBaseService>(context, listen: false).instance.authStore.model!.id,
-      "colorHex": _selectedType == 'pintura' ? _colorHex : "",
-      "size": _selectedType == 'lienzo' ? _sizeCtrl.text : "",
+
+      // CAMPOS SEGÚN TIPO
+      if (_selectedType == 'pintura') "color": finalColorValue,
+      if (_selectedType == 'pincel') "strokeWidth": double.tryParse(_strokeWidthCtrl.text) ?? 8.0,
+      if (_selectedType == 'lienzo') "size": _sizeCtrl.text,
     };
 
     try {
@@ -113,30 +161,45 @@ class _ProductFormPageState extends State<ProductFormPage> {
       }
       if (!mounted) return;
       Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: const Text('Producto guardado con éxito'), backgroundColor: Colors.green[700]),
+      );
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_editingId == null ? 'Nuevo Producto' : 'Editar Producto')),
+      appBar: AppBar(
+        title: Text(_editingId == null ? 'Nuevo Producto' : 'Editar Producto'),
+        backgroundColor: Colors.deepPurple,
+        foregroundColor: Colors.white,
+      ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(20),
         child: Form(
           key: _formKey,
           child: Column(
             children: [
               TextFormField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Nombre'), validator: (v) => v!.isEmpty ? 'Requerido' : null),
+              const SizedBox(height: 16),
               TextFormField(controller: _priceCtrl, decoration: const InputDecoration(labelText: 'Precio'), keyboardType: TextInputType.number, validator: (v) => v!.isEmpty ? 'Requerido' : null),
+              const SizedBox(height: 16),
               TextFormField(controller: _stockCtrl, decoration: const InputDecoration(labelText: 'Stock'), keyboardType: TextInputType.number, validator: (v) => v!.isEmpty ? 'Requerido' : null),
+              const SizedBox(height: 16),
+
+              // TIPO
               DropdownButtonFormField<String>(
                 value: _selectedType,
-                items: ['pintura', 'pincel', 'lienzo'].map((e) => DropdownMenuItem(value: e, child: Text(e.capitalize()))).toList(),
+                items: ['pintura', 'pincel', 'lienzo'].map((e) => DropdownMenuItem(value: e, child: Text(e[0].toUpperCase() + e.substring(1)))).toList(),
                 onChanged: (v) => setState(() => _selectedType = v!),
-                decoration: const InputDecoration(labelText: 'Tipo'),
+                decoration: const InputDecoration(labelText: 'Tipo de producto'),
               ),
+              const SizedBox(height: 16),
+
+              // CATEGOR.IA
               if (_categories.isNotEmpty)
                 DropdownButtonFormField<String>(
                   value: _selectedCategory,
@@ -144,25 +207,78 @@ class _ProductFormPageState extends State<ProductFormPage> {
                   onChanged: (v) => setState(() => _selectedCategory = v),
                   decoration: const InputDecoration(labelText: 'Categoría'),
                 ),
+
+              const SizedBox(height: 24),
+
+              // CAMPOS ESPECÍFICOS
               if (_selectedType == 'pintura') ...[
-                ElevatedButton(onPressed: _showColorPicker, child: const Text('Seleccionar color')),
-                if (_colorHex != null) Text('Color: $_colorHex'),
+                // SWITCH: Permitir color personalizado
+                SwitchListTile(
+                  title: const Text('Permitir que el cliente elija su color', style: TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: const Text('Si activas esto, el cliente podrá personalizar el color'),
+                  value: _allowCustomColor,
+                  activeColor: Colors.deepPurple,
+                  onChanged: (v) => setState(() => _allowCustomColor = v),
+                ),
+                const SizedBox(height: 16),
+
+                // COLOR PICKER
+                ElevatedButton.icon(
+                  onPressed: _showColorPicker,
+                  icon: const Icon(Icons.color_lens),
+                  label: Text(_allowCustomColor 
+                      ? (_defaultCustomColor != null ? 'Color sugerido: $_defaultCustomColor' : 'Toca para elegir color sugerido')
+                      : (_colorHex != null ? 'Color fijo: $_colorHex' : 'Seleccionar color fijo')
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _selectedColor,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(double.infinity, 56),
+                  ),
+                ),
+
+                if (_allowCustomColor)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Text('El cliente podrá cambiar este color o elegir cualquiera', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
+                  ),
               ],
+
+              if (_selectedType == 'pincel')
+                TextFormField(
+                  controller: _strokeWidthCtrl,
+                  decoration: const InputDecoration(labelText: 'Grosor del pincel (px)', hintText: 'Ej: 8.0'),
+                  keyboardType: TextInputType.number,
+                ),
+
               if (_selectedType == 'lienzo')
                 TextFormField(controller: _sizeCtrl, decoration: const InputDecoration(labelText: 'Tamaño (ej: 50x70 cm)')),
-              const SizedBox(height: 20),
-              _imageFile == null ? const Text('Sin imagen') : Image.file(File(_imageFile!.path), height: 200),
-              ElevatedButton(onPressed: _pickImage, child: const Text('Seleccionar imagen')),
+
               const SizedBox(height: 30),
-              ElevatedButton(onPressed: _save, child: const Text('Guardar')),
+
+              // IMAGEN
+              _imageFile == null
+                  ? const Text('Sin imagen seleccionada', style: TextStyle(color: Colors.grey))
+                  : ClipRRect(borderRadius: BorderRadius.circular(16), child: Image.file(File(_imageFile!.path), height: 200, fit: BoxFit.cover)),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(onPressed: _pickImage, icon: const Icon(Icons.image), label: const Text('Seleccionar imagen')),
+
+              const SizedBox(height: 40),
+
+              // GUARDAR
+              SizedBox(
+                width: double.infinity,
+                height: 60,
+                child: ElevatedButton(
+                  onPressed: _save,
+                  style: ElevatedButton.styleFrom(backgroundColor: Colors.deepPurple, foregroundColor: Colors.white, elevation: 12),
+                  child: Text(_editingId == null ? 'CREAR PRODUCTO' : 'GUARDAR CAMBIOS', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                ),
+              ),
             ],
           ),
         ),
       ),
     );
   }
-}
-
-extension on String {
-  String capitalize() => '${this[0].toUpperCase()}${substring(1)}';
 }

@@ -14,7 +14,7 @@ class AuthService {
   }
 
   Future<void> logout() async {
-    pb.authStore.clear(); // <-- Cierra la sesión REAL
+    pb.authStore.clear();
   }
 
   bool get isLogged => pb.authStore.isValid;
